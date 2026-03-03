@@ -12,6 +12,35 @@ from eval.metrics import Metric
 from eval.models import Model
 
 
+class LazyImage:
+    """A lazy proxy for a PIL image that loads from a HuggingFace dataset on demand.
+
+    This avoids keeping all decoded PIL images in memory at once.
+    The image is loaded from the dataset row only when accessed (e.g. via .save() or .format).
+    """
+
+    def __init__(self, dataset, index: int, column: str = "image"):
+        self._dataset = dataset
+        self._index = index
+        self._column = column
+        self._image = None
+
+    def _load(self):
+        if self._image is None:
+            self._image = self._dataset[self._index][self._column]
+        return self._image
+
+    @property
+    def format(self):
+        return self._load().format
+
+    def save(self, *args, **kwargs):
+        return self._load().save(*args, **kwargs)
+
+    def __getattr__(self, name):
+        return getattr(self._load(), name)
+
+
 @dataclasses.dataclass
 class Interaction:
     """A single round of interaction from a model given a chat completion request."""
@@ -59,7 +88,7 @@ class Eval(ABC):
         futures: dict[Future, Interaction] = {}
         with ThreadPoolExecutor(max_workers=8) as executor:
             for interaction in self.interactions:
-                request = copy.deepcopy(interaction.request)
+                request = copy.copy(interaction.request)
                 futures[executor.submit(model, request)] = interaction
 
             interactions_w_model_ans = []
@@ -110,10 +139,48 @@ class HuggingFaceEval(Eval):
     def get_dataset(self):
         return load_dataset(self.dataset_name)[self.dataset_split]
 
+    @staticmethod
+    def _image_columns(dataset) -> list[str]:
+        """Return column names that contain PIL images."""
+        from datasets import Image as HFImage
+
+        return [
+            col
+            for col, feat in dataset.features.items()
+            if isinstance(feat, HFImage)
+        ]
+
     def load_eval(self):
-        """Loads dataset and applies transforms to get chat completion requests."""
-        for row in tqdm(
-            self.get_dataset(),
-            desc=f"Loading {self.dataset_name} [{self.dataset_split}]",
-        ):
-            self.interactions.append(self._to_interaction(row))
+        """Loads dataset and applies transforms to get chat completion requests.
+
+        Image columns are replaced with LazyImage proxies so that PIL images
+        are not all decoded and held in memory at the same time.
+        """
+        dataset = self.get_dataset()
+        image_cols = self._image_columns(dataset)
+
+        if image_cols:
+            # Create a view that does not auto-decode images, so iterating
+            # over it won't materialise every PIL image into RAM.
+            from datasets import Image as HFImage
+
+            no_decode_ds = dataset.cast_column(
+                image_cols[0], HFImage(decode=False)
+            )
+            for col in image_cols[1:]:
+                no_decode_ds = no_decode_ds.cast_column(col, HFImage(decode=False))
+
+            for idx in tqdm(
+                range(len(no_decode_ds)),
+                desc=f"Loading {self.dataset_name} [{self.dataset_split}]",
+            ):
+                row = no_decode_ds[idx]
+                for col in image_cols:
+                    row[col] = LazyImage(dataset, idx, column=col)
+                self.interactions.append(self._to_interaction(row))
+        else:
+            for row in tqdm(
+                dataset,
+                desc=f"Loading {self.dataset_name} [{self.dataset_split}]",
+            ):
+                self.interactions.append(self._to_interaction(row))
