@@ -47,9 +47,8 @@ class VLLMModel(Model):
                 # Ignore exception
                 pass
             else:
-                if (
-                    req.status_code == 200
-                    and req.content == b""
+                if req.status_code == 200 and (
+                    req.content == b""
                     or req.json() == {"status": "OK"}
                 ):
                     return True
