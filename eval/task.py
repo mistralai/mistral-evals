@@ -63,14 +63,24 @@ class Eval(ABC):
                 futures[executor.submit(model, request)] = interaction
 
             interactions_w_model_ans = []
+            failed = 0
             for future in tqdm(
                 as_completed(futures),
                 total=len(self.interactions),
                 desc="Querying model",
             ):
                 interaction = futures[future]
-                interaction.model_answer = future.result()
+                try:
+                    interaction.model_answer = future.result()
+                except Exception as e:
+                    failed += 1
+                    tqdm.write(f"Skipping interaction, model call failed: {e}")
+                    continue
                 interactions_w_model_ans.append(interaction)
+            if failed:
+                tqdm.write(
+                    f"{failed}/{len(self.interactions)} interactions failed and were skipped."
+                )
             self.interactions = interactions_w_model_ans
 
     def compute_metrics(self):
