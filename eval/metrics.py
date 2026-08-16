@@ -94,7 +94,12 @@ class ANLS(Metric):
             if value < min_value:
                 min_value = value
 
-        anls_threshold = 0.0
+        # Per the original ANLS definition (Biten et al., ICCV 2019,
+        # https://arxiv.org/abs/1905.13648), answers with normalized similarity
+        # below this threshold are treated as wrong (score 0) rather than given
+        # partial credit -- ANLS is designed to tolerate only minor OCR-level
+        # errors, not near-total mismatches.
+        anls_threshold = 0.5
         output = 0.0 if 1 - min_value < anls_threshold else 1 - min_value
         return output
 
