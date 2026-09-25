@@ -192,8 +192,12 @@ class RelaxedCorrectness(Metric):
                     max_relative_change,
                 )
             elif _is_letter(target) and len(prediction) > 0:
-                # Compare as multiple choice options: take first letter from prediction
-                value = 1.0 if prediction[0].lower() == target.lower() else 0.0
+                # Compare as multiple choice options: the prediction has to start
+                # with the option letter as a token of its own, so a word that only
+                # begins with that letter (e.g. "Blue" for option B) does not count.
+                letter_is_token = len(prediction) == 1 or not prediction[1].isalnum()
+                matches = prediction[0].lower() == target.lower()
+                value = 1.0 if matches and letter_is_token else 0.0
             else:
                 # Compare as text values
                 value = _compare_text_values(prediction, target)
