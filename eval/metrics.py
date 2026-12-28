@@ -157,8 +157,9 @@ class RelaxedCorrectness(Metric):
             # Compare as-is
             value = _compare_numeric_values(prediction, target, max_relative_change)
 
-            # If not equal and one is percent, try other comparisons
-            if value != 1.0 and (prediction_is_percent or target_is_percent):
+            # Only a missing unit is ambiguous. Two explicit percentages
+            # already use the same scale.
+            if value != 1.0 and prediction_is_percent != target_is_percent:
                 value = max(
                     value,
                     _compare_numeric_values(
