@@ -10,6 +10,14 @@ from typing import Any
 import requests
 
 
+def image_url(image) -> dict[str, str]:
+    stream = io.BytesIO()
+    im_format = image.format or "PNG"
+    image.save(stream, format=im_format)
+    im_b64 = base64.b64encode(stream.getvalue()).decode("ascii")
+    return {"url": f"data:image/{im_format.lower()};base64,{im_b64}"}
+
+
 class Model(ABC):
     @abstractmethod
     def __call__(self, request: dict[str, Any]) -> str:
@@ -69,14 +77,7 @@ class VLLMModel(Model):
                 for c in m["content"]:
                     if c["type"] == "image":
                         c["type"] = "image_url"
-                        image = c.pop("image")
-                        stream = io.BytesIO()
-                        im_format = image.format or "PNG"
-                        image.save(stream, format=im_format)
-                        im_b64 = base64.b64encode(stream.getvalue()).decode("ascii")
-                        c["image_url"] = {
-                            "url": f"data:image/{im_format.lower()};base64,{im_b64}"
-                        }
+                        c["image_url"] = image_url(c.pop("image"))
         return ccr
 
     def __call__(self, request: dict[str, Any]) -> str:

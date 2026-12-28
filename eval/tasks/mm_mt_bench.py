@@ -12,6 +12,7 @@ from tqdm import tqdm
 from datasets import load_dataset
 import numpy as np
 
+from eval.models import image_url
 from eval.task import HuggingFaceEval, Interaction
 
 JUDGES = frozenset(
@@ -52,8 +53,11 @@ class MultimodalLLMJudge:
     def _add_or_append_chunk(
         self, prompt: list[dict[str, Any]], chunk: str | dict[str, Any]
     ):
+        if isinstance(chunk, dict) and chunk["type"] == "image":
+            chunk = {"type": "image_url", "image_url": image_url(chunk["image"])}
         if isinstance(chunk, dict) and chunk["type"] == "image_url":
-            return chunk
+            prompt.append(chunk)
+            return
 
         text: str = chunk["text"] if isinstance(chunk, dict) else chunk
         assert isinstance(text, str)
@@ -66,21 +70,17 @@ class MultimodalLLMJudge:
         self,
         prompt: list[dict[str, Any]],
         questions: Sequence[str | Sequence[dict[str, Any]]],
-        ref_answers: Sequence[str],
+        ref_answers: Sequence[str | Sequence[dict[str, Any]]],
         final_answer: Optional[str] = None,
     ):
         for q, a in zip(questions, ref_answers):
-            if isinstance(q, str):
-                # Merge consecutive text blocks.
-                self._add_or_append_chunk(
-                    prompt, f"### User:\n{q}\n\n### Reference answer:\n{a}\n\n"
-                )
-            else:
-                assert prompt[-1]["type"] == "text"
-                prompt[-1]["text"] += "### User:\n"
-                for sub_q in q:
-                    self._add_or_append_chunk(prompt, sub_q)
-                self._add_or_append_chunk(prompt, f"\n\n### Reference answer:\n{a}\n\n")
+            self._add_or_append_chunk(prompt, "### User:\n")
+            for chunk in [q] if isinstance(q, str) else q:
+                self._add_or_append_chunk(prompt, chunk)
+            self._add_or_append_chunk(prompt, "\n\n### Reference answer:\n")
+            for chunk in [a] if isinstance(a, str) else a:
+                self._add_or_append_chunk(prompt, chunk)
+            self._add_or_append_chunk(prompt, "\n\n")
         self._add_or_append_chunk(
             prompt, f"\n\n### Assistant's answer:\n{final_answer}\n\n"
         )
@@ -88,7 +88,7 @@ class MultimodalLLMJudge:
     def _get_judge_prompt(
         self,
         questions: list[str | list[dict[str, Any]]],
-        ref_answers: list[str],
+        ref_answers: list[str | list[dict[str, Any]]],
         final_answer: str,
     ) -> list[dict[str, Any]]:
         # Each part of the prompt is either a string or an image.
@@ -140,10 +140,10 @@ class MultimodalLLMJudge:
                     raise e
 
     def get_judgement(self, interaction: Interaction):
-        questions = [m for m in interaction.request["messages"] if m["role"] == "user"]
-        ref_answers = [
-            m for m in interaction.request["messages"] if m["role"] == "assistant"
-        ] + [interaction.reference_answer]
+        messages = interaction.request["messages"]
+        questions = [m["content"] for m in messages if m["role"] == "user"]
+        ref_answers = [m["content"] for m in messages if m["role"] == "assistant"]
+        ref_answers.append(interaction.reference_answer)
         assert interaction.model_answer is not None
         prompt = self._get_judge_prompt(
             questions, ref_answers, interaction.model_answer
