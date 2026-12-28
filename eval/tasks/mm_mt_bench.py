@@ -125,9 +125,9 @@ class MultimodalLLMJudge:
                 )
                 judgement = response.choices[0].message.content
                 rating = self.get_score(judgement)
-                # If the score is -1 it means that we failed to get a score.
-                if rating != -1.0:
-                    return Judgement(judgement, rating)
+                if rating == -1.0:
+                    raise ValueError("Judge response is missing a [[rating]]")
+                return Judgement(judgement, rating)
             except Exception as e:
                 n_trials += 1
                 if n_trials < self.API_MAX_RETRY:
